@@ -55,8 +55,9 @@ const startRun = (state: ChatState, runId: string, answerId: string) => {
   };
 };
 
-// An event applies to its run's answer while that answer is streaming, so the
-// events a run sends after Stop or after it ended change nothing.
+// An event applies to its run's answer while that answer is streaming that
+// run. After Retry, the stopped run's late events find the same answer
+// streaming again, but a new run, so they change nothing.
 const updateAnswer = (
   state: ChatState,
   runId: string,
@@ -73,6 +74,9 @@ const updateAnswer = (
         return message;
       }
       if (message.id !== answerId) {
+        return message;
+      }
+      if (message.runId !== runId) {
         return message;
       }
       if (message.status.type !== "STREAMING") {
