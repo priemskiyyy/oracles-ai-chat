@@ -1,0 +1,5 @@
+node_modules/
+.oracle-gaps/
+coverage/
+.DS_Store
+.idea/
