@@ -8,7 +8,7 @@ The oracles found a real bug in it, the kind many chat UIs have, and then showed
 
 ## The bug
 
-<img alt="Four steps: you send Hi, press Stop, press Retry, and a late token It arrives from the stopped run. The model says the retried answer shows nothing yet; the reducer showed It. Below, the real Oracles output: Property failed after 135 tests, shrunk 9 times, OracleViolation: chat.answer-text violated at checkpoint after event 5 (law: answer text)." src="docs/the-bug.png">
+<img alt="The real output of pnpm test on the first commit, trimmed to the failure: FAIL chat.answer-text. Property failed after 135 tests, shrunk 9 times. OracleViolation at checkpoint after event 5. History: send Hi, Stop, Retry, a token It. The diff: the retried answer was expected to show nothing yet, and showed It." src="docs/the-bug.png">
 
 You ask something, press **Stop**, then **Retry**. A model provider keeps streaming a run for a moment after you stop it, so a token from the old run is still on its way. It lands in the new answer.
 
@@ -68,7 +68,7 @@ Each law gets an `oracleProperty` in [`chat.oracle.property.test.ts`](src/oracle
 | **not distinguished**                     | Nothing judged the user's messages. A fourth law now covers the whole list.                                                                                               |
 | **not distinguished, branch never taken** | After the fix, the map from runs to answers, and its guard, changed nothing: each answer already knows its run. They're gone, and the reducer is simpler.                 |
 
-<img alt="The gap check: on the first run, 67 of 147 changes were caught and 80 were gaps. After fixing the oracles, all 133 changes to the simpler chat were caught, with 0 gaps. Below, what the gaps showed: crashes didn't count, nothing judged the questions, and the map from runs to answers was dead code." src="docs/the-gap-check.png">
+<img alt="The gap check: after the fix, 80 gaps among 147 changes to the code, 67 caught; after closing them, 0 gaps among 133 changes, all caught. Below, three of the 80 gaps with what each showed: a crash didn't break any law, no law looked at the questions, and a branch behind a map that was dead code after the fix." src="docs/the-gap-check.png">
 
 Now every one of its 133 changes is caught:
 
