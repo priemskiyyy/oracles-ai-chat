@@ -27,6 +27,10 @@ type RunWindow = {
 
 type IndexedEvent = { event: ChatEvent; index: number };
 
+type ListedMessage =
+  | { type: "QUESTION"; id: string; text: string }
+  | { type: "ANSWER"; id: string };
+
 const isRunEnding = (event: ChatEvent): event is RunEnding =>
   ENDING_TYPES.some((type) => type === event.type);
 
@@ -122,7 +126,25 @@ const statusAfter = (ending: RunEnding | undefined): AnswerStatus => {
   return assertUnreachable(ending);
 };
 
+// Each question and answer once, in the order it was sent or first started.
+const listedIn = (events: ChatEvent[]) => {
+  const listed = events.flatMap((event): ListedMessage[] => {
+    if (event.type === "QUESTION_SENT") {
+      return [{ type: "QUESTION", id: event.questionId, text: event.text }];
+    }
+    if (event.type === "RUN_STARTED") {
+      return [{ type: "ANSWER", id: event.answerId }];
+    }
+    return [];
+  });
+  return listed.filter(
+    (message, index) =>
+      listed.findIndex((first) => first.id === message.id) === index
+  );
+};
+
 export const expectedChat = (events: ChatEvent[]) => ({
+  messages: listedIn(events),
   answers: windowsOf(events).map((runWindow) => {
     const runEvents = eventsIn(events, runWindow);
     return {

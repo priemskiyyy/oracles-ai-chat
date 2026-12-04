@@ -25,13 +25,9 @@ export type Answer = {
 
 export type Message = Question | Answer;
 
-export type ChatState = {
-  messages: Message[];
-  /** The answer each run streams into, so its events can find it. */
-  runs: Map<string, string>;
-};
+export type ChatState = { messages: Message[] };
 
-export const EMPTY_CHAT: ChatState = { messages: [], runs: new Map() };
+export const EMPTY_CHAT: ChatState = { messages: [] };
 
 const startRun = (state: ChatState, runId: string, answerId: string) => {
   const fresh = {
@@ -42,56 +38,43 @@ const startRun = (state: ChatState, runId: string, answerId: string) => {
     status: { type: "STREAMING" },
     toolCalls: [],
   } satisfies Answer;
-  const runs = new Map(state.runs).set(runId, answerId);
   const isRetry = state.messages.some((message) => message.id === answerId);
   if (!isRetry) {
-    return { messages: [...state.messages, fresh], runs };
+    return { messages: [...state.messages, fresh] };
   }
   return {
     messages: state.messages.map((message) =>
       message.id === answerId ? fresh : message
     ),
-    runs,
   };
 };
 
-// An event applies to its run's answer while that answer is streaming that
-// run. After Retry, the stopped run's late events find the same answer
-// streaming again, but a new run, so they change nothing.
+// After Stop, Retry or the run's end, no answer is streaming that run, so its
+// late events change nothing: not even after Retry, when the same answer is
+// streaming again, but a new run.
 const updateAnswer = (
   state: ChatState,
   runId: string,
   change: (answer: Answer) => Answer
-) => {
-  const answerId = state.runs.get(runId);
-  if (answerId === undefined) {
-    return state;
-  }
-  return {
-    ...state,
-    messages: state.messages.map((message) => {
-      if (message.type !== "ANSWER") {
-        return message;
-      }
-      if (message.id !== answerId) {
-        return message;
-      }
-      if (message.runId !== runId) {
-        return message;
-      }
-      if (message.status.type !== "STREAMING") {
-        return message;
-      }
-      return change(message);
-    }),
-  };
-};
+) => ({
+  messages: state.messages.map((message) => {
+    if (message.type !== "ANSWER") {
+      return message;
+    }
+    if (message.runId !== runId) {
+      return message;
+    }
+    if (message.status.type !== "STREAMING") {
+      return message;
+    }
+    return change(message);
+  }),
+});
 
 export const chatReducer = (state: ChatState, event: ChatEvent) =>
   match(event)
     .returnType<ChatState>()
     .with({ type: "QUESTION_SENT" }, ({ questionId, text }) => ({
-      ...state,
       messages: [...state.messages, { type: "QUESTION", id: questionId, text }],
     }))
     .with({ type: "RUN_STARTED" }, ({ runId, answerId }) =>

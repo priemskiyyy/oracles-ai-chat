@@ -15,8 +15,7 @@ import {
   statesReached,
 } from "oracles/histories/chatHistory";
 import { expectedChat } from "oracles/models/expectedChat";
-import { receiveChatEvent } from "handlers/receiveChatEvent";
-import { EMPTY_CHAT, type Answer, type Message } from "reducers/chatReducer";
+import type { Answer, Message } from "reducers/chatReducer";
 import type { ChatEvent } from "schemas/chatEventSchema";
 
 type ExpectedAnswer = ReturnType<typeof expectedChat>["answers"][number];
@@ -33,20 +32,31 @@ const GENERATED_HISTORIES = {
 };
 
 // Each event goes in as JSON, as it would arrive, through receiveChatEvent.
+// Production loads inside the try, so a module that throws while it loads,
+// such as a broken schema, is recorded like any other throw, and the check
+// rejects it.
 const driveChat =
   (project: (messages: Message[]) => unknown) =>
-  (
+  async (
     events: ChatEvent[],
     observe: (checkpoint: string, value: unknown) => void
   ) => {
-    let state = EMPTY_CHAT;
-    for (const [index, event] of events.entries()) {
-      const received: unknown = JSON.parse(JSON.stringify(event));
-      state = receiveChatEvent(state, received);
-      observe(
-        `after event ${String(index + 1)}`,
-        structuredClone(project(state.messages))
-      );
+    try {
+      const [{ EMPTY_CHAT }, { receiveChatEvent }] = await Promise.all([
+        import("reducers/chatReducer"),
+        import("handlers/receiveChatEvent"),
+      ]);
+      let state = EMPTY_CHAT;
+      for (const [index, event] of events.entries()) {
+        const received: unknown = JSON.parse(JSON.stringify(event));
+        state = receiveChatEvent(state, received);
+        observe(
+          `after event ${String(index + 1)}`,
+          structuredClone(project(state.messages))
+        );
+      }
+    } catch (error) {
+      observe("threw", error instanceof Error ? error.message : "a non-error");
     }
   };
 
@@ -98,6 +108,13 @@ const toolCallsOf = (answers: (Answer | ExpectedAnswer)[]) =>
 
 const statusesOf = (answers: (Answer | ExpectedAnswer)[]) =>
   answers.map(({ id, status }) => ({ id, status }));
+
+const listOf = (messages: Message[]) =>
+  messages.map((message) =>
+    message.type === "QUESTION"
+      ? { type: message.type, id: message.id, text: message.text }
+      : { type: message.type, id: message.id }
+  );
 
 oracleProperty({
   id: "chat.answer-text",
@@ -224,6 +241,39 @@ oracleProperty({
               : answer
           )
         ),
+    },
+  ],
+});
+
+oracleProperty({
+  id: "chat.messages",
+  law: {
+    statement:
+      "After every event, the chat lists each question and each answer once, in the order it was sent or first started, each question with its text. Retry keeps an answer in its place.",
+    authority: AUTHORITY,
+    limits:
+      "Only which messages show and in what order: what an answer shows is the other laws'.",
+  },
+  owns: [
+    "src/schemas/chatEventSchema.ts",
+    "src/reducers/chatReducer.ts",
+    "src/handlers/receiveChatEvent.ts",
+  ],
+  histories: GENERATED_HISTORIES,
+  resolve: resolveChatHistory,
+  reached: statesReached,
+  model: (events) =>
+    afterEachEvent(events, (prefix) => expectedChat(prefix).messages),
+  driver: driveChat(listOf),
+  check: (events, trace, expected) =>
+    afterEveryEvent("messages")(events, [...trace], expected),
+  calibrations: [
+    {
+      name: "the messages come out in the wrong order",
+      law: "messages",
+      history: { constructed: "Retry after a failure" },
+      corrupt: (trace, events) =>
+        replaceLast([...trace], expectedChat(events).messages.toReversed()),
     },
   ],
 });

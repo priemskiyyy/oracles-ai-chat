@@ -16,6 +16,7 @@ export type ChatStep =
   | { type: "CALL"; pick: number; name: string }
   | { type: "RETURN"; pick: number; result: string }
   | { type: "STRAY_RESULT"; pick: number }
+  | { type: "FOREIGN_TOKEN"; text: string }
   | { type: "FINISH"; pick: number }
   | { type: "FAIL"; pick: number; error: string }
   | { type: "STOP"; pick: number }
@@ -63,6 +64,13 @@ export const CHAT_HISTORIES = fc.array(
       arbitrary: fc.record({
         type: fc.constant("STRAY_RESULT" as const),
         pick: PICK,
+      }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({
+        type: fc.constant("FOREIGN_TOKEN" as const),
+        text: fc.constantFrom("It", " sunny"),
       }),
     },
     {
@@ -196,6 +204,13 @@ export const resolveChatHistory = (history: ChatHistory) => {
           result: "?",
         });
       })
+      .with({ type: "FOREIGN_TOKEN" }, ({ text }) => {
+        events.push({
+          type: "TOKEN_RECEIVED",
+          runId: "run-from-elsewhere",
+          text,
+        });
+      })
       .with({ type: "FINISH" }, ({ pick }) => {
         const run = sendingRun(pick);
         if (run === undefined) {
@@ -243,6 +258,7 @@ export const STATES = {
   LATE_TOKEN_AFTER_RETRY: "a token from the old run arrives after Retry",
   RETRIED: "an answer is retried",
   STRAY_RESULT: "a tool result arrives for a call never made",
+  FOREIGN_RUN: "an event arrives for a run this chat never started",
 };
 
 type EntersState = (events: ChatEvent[], index: number) => boolean;
@@ -309,11 +325,26 @@ const isStrayResult: EntersState = (events, index) => {
     );
 };
 
+const isForeignRunEvent: EntersState = (events, index) => {
+  const event = events[index];
+  if (event === undefined) {
+    return false;
+  }
+  if (event.type === "QUESTION_SENT") {
+    return false;
+  }
+  if (event.type === "RUN_STARTED") {
+    return false;
+  }
+  return startOf(events, event.runId) === -1;
+};
+
 const STATE_CHECKS = [
   { state: STATES.LATE_TOKEN_AFTER_STOP, isEntered: isLateTokenAfterStop },
   { state: STATES.LATE_TOKEN_AFTER_RETRY, isEntered: isLateTokenAfterRetry },
   { state: STATES.RETRIED, isEntered: isRetry },
   { state: STATES.STRAY_RESULT, isEntered: isStrayResult },
+  { state: STATES.FOREIGN_RUN, isEntered: isForeignRunEvent },
 ];
 
 export const statesReached = (events: ChatEvent[]) =>
@@ -371,6 +402,14 @@ export const CONSTRUCTED_HISTORIES = [
       { type: "SEND", text: "Weather in Paris?" },
       { type: "CALL", pick: 0, name: "weather" },
       { type: "STRAY_RESULT", pick: 0 },
+    ],
+  },
+  {
+    name: "a token for another chat's run",
+    enters: [STATES.FOREIGN_RUN],
+    build: (base) => [
+      { type: "FOREIGN_TOKEN", text: "It" },
+      ...base.slice(0, 24),
     ],
   },
 ] satisfies ConstructedHistory<ChatHistory>[];
